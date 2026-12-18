@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube Download Trimmer — Native Desktop Video Downloader &amp; Trimmer</title>
+    <meta
+      name="description"
+      content="Download, frame-accurately trim, compress, and capture PNG stills from YouTube videos locally on macOS, Windows, and Linux using your own yt-dlp and ffmpeg."
+    />
+    <link rel="canonical" href="https://mallicka.github.io/youtube-download-trimmer/" />
+    <link rel="icon" type="image/svg+xml" href="./media/icon.svg" />
+    <meta property="og:title" content="YouTube Download Trimmer" />
+    <meta
+      property="og:description"
+      content="Native Tauri v2 desktop app that auto-detects Homebrew yt-dlp &amp; ffmpeg and trims videos locally."
+    />
+    <meta property="og:image" content="https://mallicka.github.io/youtube-download-trimmer/media/poster.jpg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="./">
+          <img src="./media/icon.svg" alt="" width="36" height="36" />
+          <span>YouTube Download Trimmer</span>
+        </a>
+        <nav aria-label="Site navigation" class="nav-links">
+          <a href="#downloads">Downloads</a>
+          <a href="#demo">Launch Film</a>
+          <a href="#setup">Homebrew Setup</a>
+          <a href="https://github.com/mallicka/youtube-download-trimmer" rel="noopener">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Hero -->
+      <section class="hero container">
+        <p class="eyebrow">Native Tauri v2 Desktop App · v1.0.0</p>
+        <h1>Download &amp; trim YouTube videos locally — no Docker, no web converters.</h1>
+        <p class="lead">
+          Auto-detects your Homebrew <code>yt-dlp</code> and <code>ffmpeg</code> binaries on macOS
+          (or lets you point to custom paths in Settings), gives you a visual In/Out range trimmer
+          with frame-by-frame keyboard shortcuts, and keeps every byte on your machine.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#downloads">Choose Your Platform</a>
+          <a class="btn btn-secondary" href="#demo">Watch 25s Launch Film</a>
+          <a
+            class="btn btn-ghost"
+            href="https://github.com/mallicka/youtube-download-trimmer"
+            rel="noopener"
+            >View Source on GitHub</a
+          >
+        </div>
+
+        <figure class="hero-shot">
+          <img
+            src="./media/screen-download.png"
+            alt="YouTube Download Trimmer desktop interface showing URL input, format pills, Homebrew ready badge, and output folder selector"
+            width="1440"
+            height="900"
+          />
+          <figcaption>
+            Real desktop UI — paste a YouTube link, inspect available resolutions, and jump straight
+            into the visual range trimmer.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- Launch Video -->
+      <section id="demo" class="section container">
+        <div class="section-head">
+          <h2>See it in 25 seconds</h2>
+          <p>
+            Auto-detected Homebrew binaries, interactive In/Out range handles, live ffmpeg progress,
+            and instant Reveal in Finder.
+          </p>
+        </div>
+
+        <div class="video-frame">
+          <video
+            controls
+            playsinline
+            preload="none"
+            poster="./media/poster.jpg"
+            width="1920"
+            height="1080"
+          >
+            <source src="./media/launch.mp4" type="video/mp4" />
+            <track
+              kind="captions"
+              src="./media/captions.vtt"
+              srclang="en"
+              label="English"
+              default
+            />
+            Your browser does not support HTML5 video.
+            <a href="./media/launch.mp4">Download the MP4 directly</a>.
+          </video>
+        </div>
+
+        <details class="transcript">
+          <summary>Read full video transcript</summary>
+          <ol>
+            <li>
+              <strong>0:00–0:03</strong> — Stop spinning up Docker or sketchy web converters just to
+              clip a YouTube video.
+            </li>
+            <li>
+              <strong>0:03–0:08</strong> — Meet YouTube Download Trimmer — a native Tauri desktop
+              app that auto-detects your Homebrew yt-dlp and ffmpeg binaries, or lets you pick
+              custom paths in Settings.
+            </li>
+            <li>
+              <strong>0:08–0:16</strong> — Paste any YouTube URL, pick your quality, and drag the In
+              and Out handles on the visual timeline to trim frame-by-frame.
+            </li>
+            <li>
+              <strong>0:16–0:22</strong> — Export lossless clips in seconds, compress to H.264, or
+              save crisp PNG frames — 100% local on macOS, Windows, and Linux.
+            </li>
+            <li>
+              <strong>0:22–0:25</strong> — YouTube Download Trimmer — free and open source at
+              mallicka.github.io/youtube-download-trimmer.
+            </li>
+          </ol>
+        </details>
+      </section>
+
+      <!-- Downloads -->
+      <section id="downloads" class="section container">
+        <div class="section-head">
+          <h2>Download v1.0.0</h2>
+          <p>
+            Choose your operating system and CPU architecture. All releases are built transparently
+            in GitHub Actions with verifiable <code>SHA256SUMS.txt</code> checksums.
+          </p>
+        </div>
+
+        <div class="notice" role="note">
+          <strong>Signing &amp; Preview Status:</strong> Release installers are published on
+          <a href="https://github.com/mallicka/youtube-download-trimmer/releases" rel="noopener"
+            >GitHub Releases</a
+          >. macOS builds are automatically Developer ID signed &amp; Apple notarized once Apple
+          signing secrets are configured; unsigned preview builds will show a standard macOS
+          Gatekeeper prompt on first launch (Right-click → Open).
+        </div>
+
+        <div class="download-grid">
+          <article class="dl-card">
+            <div class="dl-meta">macOS 11+ · Apple Silicon</div>
+            <h3>macOS (arm64)</h3>
+            <p>M1, M2, M3, M4 Macs · <code>.dmg</code> / <code>.app</code></p>
+            <a
+              class="btn btn-primary full"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              rel="noopener"
+              >Get macOS Apple Silicon</a
+            >
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-meta">macOS 11+ · Intel</div>
+            <h3>macOS (x86_64)</h3>
+            <p>Intel-based Macs · <code>.dmg</code> / <code>.app</code></p>
+            <a
+              class="btn btn-secondary full"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              rel="noopener"
+              >Get macOS Intel</a
+            >
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-meta">Windows 10 / 11 · x64</div>
+            <h3>Windows (x64)</h3>
+            <p>WebView2 runtime · <code>.msi</code> / <code>.exe</code></p>
+            <a
+              class="btn btn-secondary full"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              rel="noopener"
+              >Get Windows Installer</a
+            >
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-meta">Linux · x64</div>
+            <h3>Linux (x86_64)</h3>
+            <p>Ubuntu / Debian / AppImage · <code>.AppImage</code> / <code>.deb</code></p>
+            <a
+              class="btn btn-secondary full"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              rel="noopener"
+              >Get Linux Package</a
+            >
+          </article>
+        </div>
+
+        <p class="checksum-note">
+          Prefer building from source? Clone
+          <code>https://github.com/mallicka/youtube-download-trimmer.git</code> and run
+          <code>npm run tauri:build</code>.
+        </p>
+      </section>
+
+      <!-- Setup, Privacy & Troubleshooting -->
+      <section id="setup" class="section container two-col">
+        <div class="panel">
+          <h2>First-run setup: yt-dlp &amp; ffmpeg</h2>
+          <p>
+            YouTube Download Trimmer uses your local <code>yt-dlp</code> and <code>ffmpeg</code>
+            binaries so you always get the latest YouTube extractor fixes without waiting for an app
+            update.
+          </p>
+          <pre><code># macOS (Homebrew — auto-detected in /opt/homebrew/bin &amp; /usr/local/bin)
+brew install yt-dlp ffmpeg
+
+# Windows (WinGet)
+winget install yt-dlp.yt-dlp Gyan.FFmpeg
+
+# Linux (Debian / Ubuntu)
+sudo apt install yt-dlp ffmpeg</code></pre>
+          <p>
+            Already have custom builds? Open <strong>Settings → Toolchains</strong> inside the app
+            to browse or paste custom paths at any time.
+          </p>
+        </div>
+
+        <div class="panel">
+          <h2>Privacy &amp; permissions</h2>
+          <ul class="clean-list">
+            <li>
+              <strong>100% Local Execution:</strong> Downloads, trims, compression, and PNG captures
+              run strictly on your device via your local binaries.
+            </li>
+            <li>
+              <strong>Zero Telemetry:</strong> No analytics, no crash-reporting SDKs, no accounts,
+              and no cloud intermediary servers.
+            </li>
+            <li>
+              <strong>Minimal Capabilities:</strong> Only requests file/folder dialogs, local asset
+              playback, and Finder/Explorer reveal permissions.
+            </li>
+            <li>
+              <strong>Troubleshooting:</strong> If a YouTube URL fails to fetch, update
+              <code>yt-dlp</code> with <code>brew upgrade yt-dlp</code> and click
+              <strong>Re-detect Binaries</strong> in Settings.
+            </li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>YouTube Download Trimmer · Open-source Tauri v2 desktop app by Abdul Mallick.</p>
+        <p>
+          <a href="https://github.com/mallicka/youtube-download-trimmer" rel="noopener">Source</a>
+          ·
+          <a href="https://github.com/mallicka/youtube-download-trimmer/issues" rel="noopener"
+            >Issues</a
+          >
+          ·
+          <a
+            href="https://github.com/mallicka/youtube-download-trimmer/blob/main/docs/RELEASE.md"
+            rel="noopener"
+            >Signing &amp; Release Docs</a
+          >
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -1,31 +1,42 @@
-# youtube-download-trimmer
+# YouTube Download Trimmer
 
-A self-hosted web application to download and trim youtube videos, running in Docker. Try it out at https://youtube-download-trimmer.onrender.com/ or learn to download it yourself.
+A native **Tauri v2** desktop application for downloading, frame-accurate trimming, compressing, and capturing stills from YouTube videos locally using your own `yt-dlp` and `ffmpeg` installation.
 
-1. Clone this repo
+Originally converted from [aadilmallick/youtube-download-trimmer](https://github.com/aadilmallick/youtube-download-trimmer) into a fast, zero-Docker native desktop app for macOS, Windows, and Linux.
 
-   ```bash
-   https://github.com/aadilmallick/youtube-download-trimmer.git
-   ```
+## Highlights
 
-2. Create a `.env` file to hold environment variables Docker compose will use at runtime. Add environment variables to the `.env` file
+- **Automatic Homebrew & PATH Detection** — Automatically finds `yt-dlp`, `ffmpeg`, and `ffprobe` in `/opt/homebrew/bin`, `/usr/local/bin`, and system `PATH` (even when launched from Finder), shows detected paths & versions, and lets you configure custom binary paths in **Settings**.
+- **Metadata Preview & Quality Picker** — Inspect YouTube video title, channel, duration, and available resolutions before downloading (`Best MP4`, `1080p`, `720p`, `Audio M4A`, `Audio MP3`).
+- **Interactive Range Trimmer** — Visual In/Out range bar with draggable handles, precise `HH:MM:SS.ms` inputs, frame-by-frame keyboard shortcuts (`Space`, `I`/`[`, `O`/`]`, `,`/`.`), Fast (lossless stream-copy) and Frame-Accurate (H.264 re-encode) modes.
+- **Compress & Frame Snapshot** — One-click H.264 compression and PNG frame export directly from the trimmer.
+- **Live Progress & Cancellation** — Real-time download/export progress with speed, ETA, and clean subprocess cancellation.
+- **Local History & Reveal in Finder** — Persisted export history with one-click reload into Trimmer or Reveal in Finder / Explorer.
 
-   ```bash
-   SERVER_MODE=development
-   PORT=3000
-   VITE_API_URL_DEV=http://localhost:${PORT}
-   ```
+## Prerequisites
 
-3. Run `docker compose up` to build the container and get the service running live on your laptop, at `http://localhost:3000`.
+Install `yt-dlp` and `ffmpeg` locally (or point to existing binaries in the app's Settings):
 
-## Steps for future
+- **macOS (Homebrew):** `brew install yt-dlp ffmpeg`
+- **Windows (WinGet):** `winget install yt-dlp.yt-dlp Gyan.FFmpeg`
+- **Linux (apt):** `sudo apt install yt-dlp ffmpeg`
 
-- [x] create /api/upload route
-- [x] Create application context. Navigate to new page showing compress video and download video option
-- [ ] Prevent user from leaving page if they have unsaved changes
-- [x] Add frame seeking keyboard shortcuts
-- [ ] Add visual indicator of inpoint outpoint on timeline
-- [ ] add github actions
-- [ ] create tests
+## Local Development
 
-## What I learned
+```bash
+npm install
+npm --prefix frontend install
+npm run tauri:dev
+```
+
+## Verification & Checks
+
+```bash
+npm run check:frontend   # TypeScript typecheck + Vite production build
+npm run check:rust       # cargo fmt --check + cargo test
+```
+
+## Releases, Signing & Download Page
+
+- See [docs/RELEASE.md](docs/RELEASE.md) for GitHub Actions macOS Developer ID signing, Apple notarization secrets, and local signing via `scripts/sign-and-notarize-mac.sh`.
+- Download landing page lives in `site/` and deploys to GitHub Pages via `.github/workflows/pages.yml`.

@@ -1,0 +1,20 @@
+WEBVTT
+
+00:00.000 --> 00:03.200
+[Warm synth pad fades in]
+Stop spinning up Docker or sketchy web converters just to clip a YouTube video.
+
+00:03.200 --> 00:08.000
+Meet YouTube Download Trimmer — a native Tauri desktop app that auto-detects your Homebrew yt-dlp and ffmpeg binaries, or lets you pick custom paths in Settings.
+
+00:08.000 --> 00:16.000
+[Soft click]
+Paste any YouTube URL, pick your quality, and drag the In and Out handles on the visual timeline to trim frame-by-frame.
+
+00:16.000 --> 00:22.000
+[Chime]
+Export lossless clips in seconds, compress to H.264, or save crisp PNG frames — 100% local on macOS, Windows, and Linux.
+
+00:22.000 --> 00:25.000
+[Pad fades out]
+YouTube Download Trimmer — free and open source at mallicka.github.io/youtube-download-trimmer.
