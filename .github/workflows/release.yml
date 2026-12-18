@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: false
         default: ""
 
@@ -22,14 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macOS is built exclusively for Apple Silicon (aarch64-apple-darwin) on GitHub's arm64 macos-latest runner.
           - label: macOS Apple Silicon (aarch64)
             os: macos-latest
             target: aarch64-apple-darwin
             artifact: macos-arm64
-          - label: macOS Intel (x86_64)
-            os: macos-latest
-            target: x86_64-apple-darwin
-            artifact: macos-x64
           - label: Windows (x64)
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -116,13 +113,35 @@ jobs:
         if: runner.os != 'macOS' || steps.mac_sign.outputs.signed != 'true'
         run: npx tauri build --target ${{ matrix.target }}
 
+      - name: Verify macOS binary is Apple Silicon (arm64)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          APP_BIN=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/macos" -path "*.app/Contents/MacOS/*" -type f | head -n 1)
+          file "$APP_BIN"
+          lipo -info "$APP_BIN"
+          lipo -info "$APP_BIN" | grep -q "arm64"
+
       - name: Collect bundle artifacts
         shell: bash
         run: |
-          mkdir -p release-artifacts/${{ matrix.artifact }}
+          OUT="release-artifacts/${{ matrix.artifact }}"
+          mkdir -p "$OUT"
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle"
-          find "$BUNDLE_DIR" -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} release-artifacts/${{ matrix.artifact }}/ \;
-          ls -lh release-artifacts/${{ matrix.artifact }}/
+          # Only real installer bundles — never linuxdeploy*.AppImage build helpers.
+          for kind in dmg msi nsis appimage deb; do
+            DIR="$BUNDLE_DIR/$kind"
+            [ -d "$DIR" ] || continue
+            find "$DIR" -maxdepth 1 -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" \) ! -name "linuxdeploy*" -print0 |
+            while IFS= read -r -d '' f; do
+              base="$(basename "$f")"
+              # Normalize whitespace to hyphens BEFORE checksums so GitHub doesn't rename on upload.
+              norm="$(printf '%s' "$base" | tr -s '[:space:]' '-')"
+              cp "$f" "$OUT/$norm"
+            done
+          done
+          ls -lh "$OUT"/
+          test -n "$(ls -A "$OUT")"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -145,7 +164,16 @@ jobs:
         shell: bash
         run: |
           cd all-artifacts
+          # Safety net: normalize any filenames containing whitespace before hashing.
+          for f in *; do
+            norm="$(printf '%s' "$f" | tr -s '[:space:]' '-')"
+            [ "$f" = "$norm" ] || mv "$f" "$norm"
+          done
+          if ls linuxdeploy* >/dev/null 2>&1; then
+            echo "::error::linuxdeploy build helpers leaked into release artifacts"; exit 1
+          fi
           sha256sum * > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -156,5 +184,5 @@ jobs:
           gh release create "$TAG_NAME" all-artifacts/* \
             --repo "${{ github.repository }}" \
             --title "YouTube Download Trimmer $TAG_NAME" \
-            --notes "Cross-platform desktop installers for YouTube Download Trimmer ($TAG_NAME). Includes SHA256SUMS.txt for verification." \
+            --notes "Desktop installers for YouTube Download Trimmer ($TAG_NAME): macOS Apple Silicon (aarch64 .dmg), Windows x64 (.msi / .exe), and Linux x64 (.AppImage / .deb). Includes SHA256SUMS.txt for verification." \
             --latest || gh release upload "$TAG_NAME" all-artifacts/* --repo "${{ github.repository }}" --clobber

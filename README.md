@@ -38,5 +38,8 @@ npm run check:rust       # cargo fmt --check + cargo test
 
 ## Releases, Signing & Download Page
 
+- **macOS is Apple Silicon based** (`aarch64-apple-darwin`): download the Apple Silicon `.dmg` from the [latest GitHub Release](https://github.com/mallicka/youtube-download-trimmer/releases/latest). Windows x64 and Linux x64 installers are published alongside it.
+- Download page: [mallicka.github.io/youtube-download-trimmer](https://mallicka.github.io/youtube-download-trimmer/)
+
 - See [docs/RELEASE.md](docs/RELEASE.md) for GitHub Actions macOS Developer ID signing, Apple notarization secrets, and local signing via `scripts/sign-and-notarize-mac.sh`.
 - Download landing page lives in `site/` and deploys to GitHub Pages via `.github/workflows/pages.yml`.

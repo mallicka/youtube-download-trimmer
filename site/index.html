@@ -39,7 +39,7 @@
     <main id="main">
       <!-- Hero -->
       <section class="hero container">
-        <p class="eyebrow">Native Tauri v2 Desktop App · v1.0.0</p>
+        <p class="eyebrow">Native Tauri v2 Desktop App · v1.0.1</p>
         <h1>Download &amp; trim YouTube videos locally — no Docker, no web converters.</h1>
         <p class="lead">
           Auto-detects your Homebrew <code>yt-dlp</code> and <code>ffmpeg</code> binaries on macOS
@@ -135,7 +135,7 @@
       <!-- Downloads -->
       <section id="downloads" class="section container">
         <div class="section-head">
-          <h2>Download v1.0.0</h2>
+          <h2>Download v1.0.1</h2>
           <p>
             Choose your operating system and CPU architecture. All releases are built transparently
             in GitHub Actions with verifiable <code>SHA256SUMS.txt</code> checksums.
@@ -144,7 +144,7 @@
 
         <div class="notice" role="note">
           <strong>Signing &amp; Preview Status:</strong> Release installers are published on
-          <a href="https://github.com/mallicka/youtube-download-trimmer/releases" rel="noopener"
+          <a href="https://github.com/mallicka/youtube-download-trimmer/releases/latest" rel="noopener"
             >GitHub Releases</a
           >. macOS builds are automatically Developer ID signed &amp; Apple notarized once Apple
           signing secrets are configured; unsigned preview builds will show a standard macOS
@@ -153,26 +153,14 @@
 
         <div class="download-grid">
           <article class="dl-card">
-            <div class="dl-meta">macOS 11+ · Apple Silicon</div>
-            <h3>macOS (arm64)</h3>
-            <p>M1, M2, M3, M4 Macs · <code>.dmg</code> / <code>.app</code></p>
+            <div class="dl-meta">macOS 11+ · Apple Silicon (aarch64)</div>
+            <h3>macOS (Apple Silicon)</h3>
+            <p>M1, M2, M3, M4 &amp; newer Macs · Apple Silicon <code>.dmg</code></p>
             <a
               class="btn btn-primary full"
-              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases/latest"
               rel="noopener"
-              >Get macOS Apple Silicon</a
-            >
-          </article>
-
-          <article class="dl-card">
-            <div class="dl-meta">macOS 11+ · Intel</div>
-            <h3>macOS (x86_64)</h3>
-            <p>Intel-based Macs · <code>.dmg</code> / <code>.app</code></p>
-            <a
-              class="btn btn-secondary full"
-              href="https://github.com/mallicka/youtube-download-trimmer/releases"
-              rel="noopener"
-              >Get macOS Intel</a
+              >Get macOS Apple Silicon .dmg</a
             >
           </article>
 
@@ -182,7 +170,7 @@
             <p>WebView2 runtime · <code>.msi</code> / <code>.exe</code></p>
             <a
               class="btn btn-secondary full"
-              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases/latest"
               rel="noopener"
               >Get Windows Installer</a
             >
@@ -194,7 +182,7 @@
             <p>Ubuntu / Debian / AppImage · <code>.AppImage</code> / <code>.deb</code></p>
             <a
               class="btn btn-secondary full"
-              href="https://github.com/mallicka/youtube-download-trimmer/releases"
+              href="https://github.com/mallicka/youtube-download-trimmer/releases/latest"
               rel="noopener"
               >Get Linux Package</a
             >

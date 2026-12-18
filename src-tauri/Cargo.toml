@@ -1,6 +1,6 @@
 [package]
 name = "youtube-download-trimmer"
-version = "1.0.0"
+version = "1.0.1"
 description = "Native desktop app to download and trim YouTube videos locally with yt-dlp and ffmpeg"
 authors = ["Abdul Mallick"]
 edition = "2021"

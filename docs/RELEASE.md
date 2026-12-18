@@ -2,8 +2,7 @@
 
 This repository uses Tauri v2 and GitHub Actions (`.github/workflows/release.yml`) to build installers for:
 
-- **macOS Apple Silicon** (`aarch64-apple-darwin`, `.dmg` / `.app`)
-- **macOS Intel** (`x86_64-apple-darwin`, `.dmg` / `.app`)
+- **macOS Apple Silicon** (`aarch64-apple-darwin`, `.dmg`) — the macOS build is Apple Silicon only
 - **Windows x64** (`x86_64-pc-windows-msvc`, `.msi` / `.exe`)
 - **Linux x64** (`x86_64-unknown-linux-gnu`, `.AppImage` / `.deb`)
 
@@ -27,10 +26,10 @@ Add these secrets under **Settings → Secrets and variables → Actions** befor
 1. Sync versions across `package.json`, `frontend/package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
 2. Tag and push:
    ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
-3. GitHub Actions builds all 4 targets, signs/notarizes macOS (when secrets are set), generates `SHA256SUMS.txt`, and publishes a GitHub Release.
+3. GitHub Actions builds all 3 targets (macOS Apple Silicon, Windows x64, Linux x64), signs/notarizes macOS (when secrets are set), collects only real installer bundles (no `linuxdeploy` build helpers), normalizes filenames so they match `SHA256SUMS.txt`, generates `SHA256SUMS.txt`, and publishes a GitHub Release.
 
 ## Local macOS Signing & Notarization
 
