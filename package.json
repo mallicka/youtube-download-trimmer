@@ -1,6 +1,6 @@
 {
   "name": "youtube-download-trimmer",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Native Tauri v2 desktop app to download and trim YouTube videos locally with yt-dlp and ffmpeg",
   "scripts": {
@@ -8,10 +8,12 @@
     "build": "npm --prefix frontend run build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build",
-    "check:frontend": "npm --prefix frontend run typecheck && npm --prefix frontend run build",
+    "tauri:build": "node scripts/build-desktop.cjs",
+    "check:frontend": "npm --prefix frontend run typecheck && npm --prefix frontend test && npm --prefix frontend run build",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo test --manifest-path src-tauri/Cargo.toml",
-    "check": "npm run check:frontend && npm run check:rust"
+    "check": "npm run check:frontend && npm run check:rust",
+    "build:dmg": "bash scripts/build-dmg.sh",
+    "check:media": "cargo test --locked --manifest-path src-tauri/Cargo.toml encode_and_inspect_all_presets -- --ignored"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0"

@@ -16,6 +16,7 @@ export type AppTab = "download" | "trimmer" | "history";
 
 interface TopBarProps {
   activeTab: AppTab;
+  busy: boolean;
   onSelectTab: (tab: AppTab) => void;
   toolchain: ToolchainStatus | null;
   theme: "dark" | "light";
@@ -28,6 +29,7 @@ interface TopBarProps {
 
 export function TopBar({
   activeTab,
+  busy,
   onSelectTab,
   toolchain,
   theme,
@@ -69,6 +71,7 @@ export function TopBar({
           return (
             <button
               key={item.id}
+              disabled={busy}
               type="button"
               onClick={() => onSelectTab(item.id)}
               className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
@@ -98,6 +101,7 @@ export function TopBar({
       <div className="flex items-center gap-2">
         <button
           type="button"
+          disabled={busy}
           onClick={onOpenSettings}
           title="Configure yt-dlp and ffmpeg paths"
           className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
@@ -138,6 +142,7 @@ export function TopBar({
 
         <button
           type="button"
+          disabled={busy}
           onClick={onOpenSettings}
           aria-label="Settings"
           title="Settings"

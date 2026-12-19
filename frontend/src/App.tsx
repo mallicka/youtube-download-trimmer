@@ -7,6 +7,7 @@ import { HistoryView } from "./features/history/HistoryView";
 import { SettingsModal } from "./features/settings/SettingsModal";
 import {
   nativeApi,
+  isVideoFile,
   type AppSettings,
   type HistoryItem,
   type JobProgressEvent,
@@ -30,6 +31,9 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [activeVideo, setActiveVideo] = useState<MediaResult | null>(null);
   const [activeProgress, setActiveProgress] = useState<JobProgressEvent | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -93,20 +97,29 @@ export default function App() {
 
   async function handleChangeOutputDir(dir: string) {
     const next = { ...settings, outputDir: dir };
-    setSettings(next);
-    await nativeApi.saveSettings(next);
+    setError(null);
+    try {
+      setToolchain(await nativeApi.saveSettings(next));
+      setSettings(next);
+    } catch (err) {
+      setError(String(err));
+    }
   }
 
-  function handleOpenLocalFile(filePath: string) {
-    const name = filePath.split(/[\\/]/).pop() || "Local Video";
-    setActiveVideo({
-      filePath,
-      fileSizeBytes: 0,
-      durationSec: null,
-      frameRate: 30,
-      title: name,
-    });
-    setActiveTab("trimmer");
+  async function handleOpenLocalFile(filePath?: string) {
+    setError(null);
+    if (busy || opening) return;
+    setOpening(true);
+    try {
+      const path = filePath ?? await nativeApi.pickPath("video");
+      if (!path) return;
+      setActiveVideo(await nativeApi.inspectVideo(path));
+      setActiveTab("trimmer");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setOpening(false);
+    }
   }
 
   const effectiveOutputDir = settings.outputDir || platform?.defaultOutputDir || "~/Downloads";
@@ -115,7 +128,8 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       <TopBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        busy={busy || opening}
+        onSelectTab={(tab) => { setError(null); setActiveTab(tab); }}
         toolchain={toolchain}
         theme={settings.theme}
         onToggleTheme={() => void toggleTheme()}
@@ -126,55 +140,54 @@ export default function App() {
       />
 
       <main className="flex-1 px-5 py-6">
-        {activeTab === "download" && (
-          <DownloaderView
-            toolchain={toolchain}
-            outputDir={effectiveOutputDir}
-            onChangeOutputDir={(d) => void handleChangeOutputDir(d)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            activeProgress={activeProgress}
-            onDownloadComplete={(res, openInTrimmer) => {
-              void refreshHistory();
-              setActiveVideo(res);
-              if (openInTrimmer) setActiveTab("trimmer");
-            }}
-            onOpenLocalFile={handleOpenLocalFile}
-          />
-        )}
+        {error && <p role="alert" className="mx-auto mb-4 max-w-4xl text-sm text-rose-500">{error}</p>}
+        {opening && <p role="status" className="text-center text-sm">Opening video…</p>}
+        <fieldset disabled={opening} hidden={opening} className="min-w-0">
+          {activeTab === "download" && (
+            <DownloaderView
+              toolchain={toolchain}
+              outputDir={effectiveOutputDir}
+              onChangeOutputDir={(d) => void handleChangeOutputDir(d)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onBusyChange={setBusy}
+              activeProgress={activeProgress}
+              onDownloadComplete={(res, openInTrimmer) => {
+                void refreshHistory();
+                if (isVideoFile(res.filePath)) {
+                  setActiveVideo(res);
+                  if (openInTrimmer) setActiveTab("trimmer");
+                }
+              }}
+              onOpenLocalFile={handleOpenLocalFile}
+            />
+          )}
 
-        {activeTab === "trimmer" && (
-          <TrimmerView
-            video={activeVideo}
-            outputDir={effectiveOutputDir}
-            activeProgress={activeProgress}
-            onExportComplete={() => void refreshHistory()}
-            onOpenLocalFile={handleOpenLocalFile}
-          />
-        )}
+          {activeTab === "trimmer" && (
+            <TrimmerView
+              video={activeVideo}
+              shortcutsEnabled={!opening && !settingsOpen && !shortcutsOpen}
+              onBusyChange={setBusy}
+              activeProgress={activeProgress}
+              onExportComplete={() => void refreshHistory()}
+              onOpenLocalFile={handleOpenLocalFile}
+            />
+          )}
 
-        {activeTab === "history" && (
-          <HistoryView
-            items={history}
-            onOpenInTrimmer={(item) => {
-              setActiveVideo({
-                filePath: item.filePath,
-                fileSizeBytes: item.fileSizeBytes,
-                durationSec: item.durationSec,
-                frameRate: 30,
-                title: item.title,
-              });
-              setActiveTab("trimmer");
-            }}
-            onRemoveItem={async (id) => {
-              const updated = await nativeApi.removeHistoryItem(id);
-              setHistory(updated);
-            }}
-            onClearAll={async () => {
-              await nativeApi.clearHistory();
-              setHistory([]);
-            }}
-          />
-        )}
+          {activeTab === "history" && (
+            <HistoryView
+              items={history}
+              onOpenInTrimmer={(item) => void handleOpenLocalFile(item.filePath)}
+              onRemoveItem={async (id) => {
+                const updated = await nativeApi.removeHistoryItem(id);
+                setHistory(updated);
+              }}
+              onClearAll={async () => {
+                await nativeApi.clearHistory();
+                setHistory([]);
+              }}
+            />
+          )}
+        </fieldset>
       </main>
 
       {settingsOpen && (

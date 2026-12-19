@@ -27,7 +27,8 @@ interface DownloaderViewProps {
   onOpenSettings: () => void;
   activeProgress: JobProgressEvent | null;
   onDownloadComplete: (result: MediaResult, openInTrimmer: boolean) => void;
-  onOpenLocalFile: (filePath: string) => void;
+  onOpenLocalFile: () => void;
+  onBusyChange: (busy: boolean) => void;
 }
 
 const QUALITY_OPTIONS = [
@@ -46,6 +47,7 @@ export function DownloaderView({
   activeProgress,
   onDownloadComplete,
   onOpenLocalFile,
+  onBusyChange,
 }: DownloaderViewProps) {
   const [url, setUrl] = useState("");
   const [quality, setQuality] = useState<string>("1080p");
@@ -54,6 +56,8 @@ export function DownloaderView({
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [saved, setSaved] = useState<string | null>(null);
+  const audioOnly = quality.startsWith("audio_");
   const isDownloading = activeJobId !== null;
   const toolsReady = toolchain?.ready ?? false;
 
@@ -77,17 +81,19 @@ export function DownloaderView({
       setError("Paste a YouTube link first.");
       return;
     }
+    setSaved(null);
     const jobId = crypto.randomUUID();
     setActiveJobId(jobId);
+    onBusyChange(true);
     setError(null);
     try {
       const result = await nativeApi.startDownload({
         jobId,
         url: url.trim(),
         quality,
-        outputDir,
         titleHint: metadata?.title ?? null,
       });
+      setSaved(result.filePath);
       onDownloadComplete(result, openInTrimmer);
     } catch (e) {
       const msg = String(e);
@@ -96,6 +102,7 @@ export function DownloaderView({
       }
     } finally {
       setActiveJobId(null);
+      onBusyChange(false);
     }
   }
 
@@ -105,15 +112,8 @@ export function DownloaderView({
   }
 
   async function handlePickFolder() {
-    const picked = await nativeApi.pickDirectory("Choose download folder");
+    const picked = await nativeApi.pickPath("directory");
     if (picked) onChangeOutputDir(picked);
-  }
-
-  async function handlePickLocalVideo() {
-    const picked = await nativeApi.pickFile("Open local video to trim", [
-      { name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "m4v"] },
-    ]);
-    if (picked) onOpenLocalFile(picked);
   }
 
   return (
@@ -154,7 +154,8 @@ export function DownloaderView({
           </div>
           <button
             type="button"
-            onClick={() => void handlePickLocalVideo()}
+            disabled={isDownloading || fetchingMeta}
+            onClick={() => onOpenLocalFile()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/80 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             <FileVideo className="w-3.5 h-3.5 text-rose-500" />
@@ -172,10 +173,10 @@ export function DownloaderView({
           <input
             type="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => { setUrl(e.target.value); setMetadata(null); setError(null); setSaved(null); }}
             placeholder="https://www.youtube.com/watch?v=..."
             aria-label="YouTube video URL"
-            disabled={isDownloading}
+            disabled={isDownloading || fetchingMeta}
             className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-4 py-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-rose-500"
           />
           <button
@@ -237,7 +238,7 @@ export function DownloaderView({
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={isDownloading}
+                  disabled={isDownloading || fetchingMeta}
                   onClick={() => setQuality(opt.id)}
                   className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                     selected
@@ -265,7 +266,7 @@ export function DownloaderView({
           </div>
           <button
             type="button"
-            disabled={isDownloading}
+            disabled={isDownloading || fetchingMeta}
             onClick={() => void handlePickFolder()}
             className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline shrink-0"
           >
@@ -314,11 +315,13 @@ export function DownloaderView({
           </div>
         )}
 
+        {saved && <p role="status" className="break-all text-xs text-emerald-600 dark:text-emerald-300">Saved {saved}</p>}
+
         {/* Action buttons */}
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <button
             type="button"
-            disabled={!url.trim() || isDownloading || !toolsReady}
+            disabled={audioOnly || !url.trim() || fetchingMeta || isDownloading || !toolsReady}
             onClick={() => void handleDownload(true)}
             className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 to-orange-500 hover:from-rose-500 hover:to-orange-400 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-rose-600/20 disabled:opacity-45"
           >
@@ -327,7 +330,7 @@ export function DownloaderView({
           </button>
           <button
             type="button"
-            disabled={!url.trim() || isDownloading || !toolsReady}
+            disabled={!url.trim() || fetchingMeta || isDownloading || !toolsReady}
             onClick={() => void handleDownload(false)}
             className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-4 py-3 text-sm font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-45"
           >

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "YouTube Download Trimmer",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "identifier": "com.mallicka.youtube-download-trimmer",
   "build": {
     "beforeDevCommand": "npm --prefix frontend run dev",
@@ -27,9 +27,7 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost https://i.ytimg.com https://i9.ytimg.com https://*.ggpht.com data: blob:; media-src 'self' asset: http://asset.localhost https://asset.localhost blob: data:; connect-src 'self' ipc: http://ipc.localhost;",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**"
-        ]
+        "scope": []
       }
     }
   },

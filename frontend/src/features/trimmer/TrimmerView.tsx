@@ -1,3 +1,4 @@
+import { convertVideo, type Preset } from "../../native/convert";
 import { useEffect, useRef, useState } from "react";
 import {
   Play,
@@ -23,36 +24,42 @@ import { formatBytes, formatTimecode, parseTimecode } from "../../utils/format";
 
 interface TrimmerViewProps {
   video: MediaResult | null;
-  outputDir: string;
+  shortcutsEnabled: boolean;
   activeProgress: JobProgressEvent | null;
   onExportComplete: (result: MediaResult) => void;
-  onOpenLocalFile: (filePath: string) => void;
+  onOpenLocalFile: () => void;
+  onBusyChange: (busy: boolean) => void;
 }
 
 const SPEEDS = [0.5, 1, 1.5, 2];
 
 export function TrimmerView({
   video,
-  outputDir,
+  shortcutsEnabled,
   activeProgress,
   onExportComplete,
   onOpenLocalFile,
+  onBusyChange,
 }: TrimmerViewProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
 
-  const [duration, setDuration] = useState(video?.durationSec ?? 120);
+  const [duration, setDuration] = useState(video?.durationSec ?? 0);
   const [currentTime, setCurrentTime] = useState(0);
   const [inPoint, setInPoint] = useState(0);
-  const [outPoint, setOutPoint] = useState(video?.durationSec ?? 120);
-  const [inText, setInText] = useState("00:00.0");
-  const [outText, setOutText] = useState(formatTimecode(video?.durationSec ?? 120));
+  const [outPoint, setOutPoint] = useState(video?.durationSec ?? 0);
+  const [inText, setInText] = useState(formatTimecode(0));
+  const [outText, setOutText] = useState(formatTimecode(video?.durationSec ?? 0));
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [trimMode, setTrimMode] = useState<"fast" | "accurate">("fast");
   const [dragging, setDragging] = useState<"in" | "out" | "playhead" | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [preset, setPreset] = useState<Preset>({ format: "mp4", level: "balanced" });
+  const [conversionProgress, setConversionProgress] = useState<number | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [capturing, setCapturing] = useState(false);
   const [lastExport, setLastExport] = useState<MediaResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +67,7 @@ export function TrimmerView({
   const playableSrc = video ? nativeApi.toPlayableUrl(video.filePath) : "";
 
   useEffect(() => {
-    const dur = video?.durationSec ?? 120;
+    const dur = video?.durationSec ?? 0;
     setDuration(dur);
     setCurrentTime(0);
     setInPoint(0);
@@ -74,10 +81,11 @@ export function TrimmerView({
 
   // Global keyboard shortcuts while Trimmer is open
   useEffect(() => {
-    if (!video) return;
+    if (!video || !shortcutsEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
         return;
       }
       if (e.code === "Space") {
@@ -108,7 +116,7 @@ export function TrimmerView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [video, currentTime, duration, inPoint, outPoint, fps, playing, muted]);
+  }, [video, shortcutsEnabled, currentTime, duration, inPoint, outPoint, fps, playing, muted]);
 
   // Pointer dragging on timeline
   useEffect(() => {
@@ -159,8 +167,7 @@ export function TrimmerView({
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
-      void el.play();
-      setPlaying(true);
+      void el.play().catch(() => setError("Playback unavailable. Try compressing to H.264."));
     } else {
       el.pause();
       setPlaying(false);
@@ -184,6 +191,8 @@ export function TrimmerView({
     if (!video) return;
     const jobId = crypto.randomUUID();
     setActiveJobId(jobId);
+    setLastExport(null);
+    onBusyChange(true);
     setError(null);
     try {
       const res = await nativeApi.startTrim({
@@ -192,7 +201,6 @@ export function TrimmerView({
         startSec: inPoint,
         endSec: outPoint,
         mode: trimMode,
-        outputDir,
       });
       setLastExport(res);
       onExportComplete(res);
@@ -201,6 +209,7 @@ export function TrimmerView({
       if (!msg.toLowerCase().includes("cancelled")) setError(msg);
     } finally {
       setActiveJobId(null);
+      onBusyChange(false);
     }
   }
 
@@ -208,37 +217,43 @@ export function TrimmerView({
     if (!video) return;
     const jobId = crypto.randomUUID();
     setActiveJobId(jobId);
+    setLastExport(null);
+    onBusyChange(true);
     setError(null);
+    controller.current = new AbortController();
     try {
-      const res = await nativeApi.startCompress({
-        jobId,
-        inputPath: video.filePath,
-        crf: 26,
-        outputDir,
-      });
+      const res = await convertVideo(jobId, video, preset, controller.current.signal, setConversionProgress);
       setLastExport(res);
       onExportComplete(res);
     } catch (e) {
       const msg = String(e);
       if (!msg.toLowerCase().includes("cancelled")) setError(msg);
     } finally {
+      controller.current = null;
+      setConversionProgress(null);
       setActiveJobId(null);
+      onBusyChange(false);
     }
   }
 
   async function handleCaptureFrame() {
     if (!video) return;
     setError(null);
+    setLastExport(null);
+    setCapturing(true);
+    onBusyChange(true);
     try {
       const res = await nativeApi.captureFrame({
         inputPath: video.filePath,
-        timestampSec: currentTime,
-        outputDir,
+        timestampSec: Math.min(currentTime, Math.max(0, (video.durationSec || duration) - 1 / fps - 0.001)),
       });
       setLastExport(res);
       onExportComplete(res);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setCapturing(false);
+      onBusyChange(false);
     }
   }
 
@@ -258,12 +273,7 @@ export function TrimmerView({
         </div>
         <button
           type="button"
-          onClick={async () => {
-            const picked = await nativeApi.pickFile("Open local video", [
-              { name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "m4v"] },
-            ]);
-            if (picked) onOpenLocalFile(picked);
-          }}
+          onClick={() => onOpenLocalFile()}
           className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 px-4 py-2.5 text-xs font-semibold text-white"
         >
           <FileVideo className="w-4 h-4" />
@@ -277,7 +287,9 @@ export function TrimmerView({
   const outPct = duration > 0 ? (outPoint / duration) * 100 : 100;
   const playPct = duration > 0 ? (currentTime / duration) * 100 : 0;
   const clipDuration = Math.max(0, outPoint - inPoint);
-  const busy = activeJobId !== null;
+  const nativeProgress = activeProgress?.jobId === activeJobId ? activeProgress : null;
+  const percent = conversionProgress ?? nativeProgress?.percent ?? 0;
+  const busy = capturing || activeJobId !== null;
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -294,7 +306,7 @@ export function TrimmerView({
           </div>
           <button
             type="button"
-            onClick={() => void nativeApi.revealFile(video.filePath)}
+            onClick={() => void nativeApi.revealFile(video.filePath).catch((err) => setError(String(err)))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 shrink-0"
           >
             <FolderOpen className="w-3.5 h-3.5" />
@@ -317,7 +329,9 @@ export function TrimmerView({
                 }
               }}
               onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              onEnded={() => setPlaying(false)}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onError={() => setError("This video cannot be previewed here. Try converting to MP4 and open the result from History.")}
               className="h-full w-full object-contain cursor-pointer"
             />
           ) : (
@@ -495,6 +509,7 @@ export function TrimmerView({
             <div className="flex items-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-1">
               <button
                 type="button"
+                aria-pressed={trimMode === "fast"}
                 onClick={() => setTrimMode("fast")}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors ${
                   trimMode === "fast"
@@ -506,6 +521,7 @@ export function TrimmerView({
               </button>
               <button
                 type="button"
+                aria-pressed={trimMode === "accurate"}
                 onClick={() => setTrimMode("accurate")}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors ${
                   trimMode === "accurate"
@@ -518,27 +534,69 @@ export function TrimmerView({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-end gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            <div className="mr-auto self-center">
+              <h3 className="text-sm font-semibold">Convert full video</h3>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {preset.format === "mp4" ? "H.264 + AAC" : "VP9 + Opus"} · Mediabunny with FFmpeg fallback
+              </p>
+            </div>
+            <label className="grid gap-1 text-xs font-medium">
+              Format
+              <select
+                disabled={busy}
+                value={preset.format}
+                onChange={(e) => setPreset({ ...preset, format: e.target.value as Preset["format"] })}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800"
+              >
+                <option value="mp4">MP4</option>
+                <option value="webm">WebM</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-medium">
+              Compression
+              <select
+                disabled={busy}
+                value={preset.level}
+                onChange={(e) => setPreset({ ...preset, level: e.target.value as Preset["level"] })}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800"
+              >
+                <option value="light">Light · Higher quality</option>
+                <option value="balanced">Balanced</option>
+                <option value="strong">Strong · Smaller file</option>
+              </select>
+            </label>
+            <button type="button" disabled={busy} onClick={() => void handleCompress()}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 px-4 py-2.5 text-xs font-medium hover:bg-zinc-100 disabled:opacity-45 dark:border-zinc-700 dark:hover:bg-zinc-800">
+              <Minimize2 className="h-4 w-4" />
+              Convert to {preset.format === "mp4" ? "MP4" : "WebM"}
+            </button>
+          </div>
+
           {/* Export progress */}
-          {busy && (
+          {activeJobId && (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                  {activeProgress?.message || "Exporting with ffmpeg…"}
+                  {conversionProgress !== null ? "Converting with Mediabunny…" : `FFmpeg · ${nativeProgress?.message || "Starting…"}`}
                 </span>
                 <span className="font-mono text-zinc-500">
-                  {(activeProgress?.percent ?? 0).toFixed(0)}%
+                  {percent.toFixed(0)}%
                 </span>
               </div>
               <div className="h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-rose-500 transition-all duration-150"
-                  style={{ width: `${Math.max(4, activeProgress?.percent ?? 10)}%` }}
+                  style={{ width: `${Math.max(4, percent)}%` }}
                 />
               </div>
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => activeJobId && void nativeApi.cancelJob(activeJobId)}
+                  onClick={() => {
+                    controller.current?.abort();
+                    void nativeApi.cancelJob(activeJobId);
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 dark:border-zinc-700 px-2.5 py-1 text-xs text-zinc-700 dark:text-zinc-300"
                 >
                   <XCircle className="w-3.5 h-3.5 text-rose-500" />
@@ -563,7 +621,7 @@ export function TrimmerView({
               </div>
               <button
                 type="button"
-                onClick={() => void nativeApi.revealFile(lastExport.filePath)}
+                onClick={() => void nativeApi.revealFile(lastExport.filePath).catch((err) => setError(String(err)))}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
@@ -587,16 +645,7 @@ export function TrimmerView({
               className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 to-orange-500 hover:from-rose-500 hover:to-orange-400 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-rose-600/20 disabled:opacity-45"
             >
               <Scissors className="w-4 h-4" />
-              Export Trim ({formatTimecode(clipDuration, false)})
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleCompress()}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-4 py-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-45"
-            >
-              <Minimize2 className="w-4 h-4" />
-              Compress (H.264)
+              Export Trim ({formatTimecode(clipDuration)})
             </button>
             <button
               type="button"

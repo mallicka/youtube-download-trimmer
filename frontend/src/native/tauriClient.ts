@@ -1,6 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 
 export interface PlatformInfo {
   os: string;
@@ -121,6 +120,10 @@ const mockHistory: HistoryItem[] = [
   },
 ];
 
+export function isVideoFile(path: string) {
+  return /\.(mp4|mov|mkv|webm|m4v)$/i.test(path);
+}
+
 export const nativeApi = {
   async getPlatformInfo(): Promise<PlatformInfo> {
     if (!isTauriRuntime()) {
@@ -200,7 +203,6 @@ export const nativeApi = {
     jobId: string;
     url: string;
     quality: string;
-    outputDir?: string | null;
     titleHint?: string | null;
   }): Promise<MediaResult> {
     if (!isTauriRuntime()) {
@@ -216,7 +218,6 @@ export const nativeApi = {
       jobId: params.jobId,
       url: params.url,
       quality: params.quality,
-      outputDir: params.outputDir ?? null,
       titleHint: params.titleHint ?? null,
     });
   },
@@ -227,7 +228,6 @@ export const nativeApi = {
     startSec: number;
     endSec: number;
     mode: "fast" | "accurate";
-    outputDir?: string | null;
   }): Promise<MediaResult> {
     if (!isTauriRuntime()) {
       return {
@@ -244,15 +244,13 @@ export const nativeApi = {
       startSec: params.startSec,
       endSec: params.endSec,
       mode: params.mode,
-      outputDir: params.outputDir ?? null,
     });
   },
 
   async startCompress(params: {
     jobId: string;
     inputPath: string;
-    crf: number;
-    outputDir?: string | null;
+    preset: import("./convert").Preset;
   }): Promise<MediaResult> {
     if (!isTauriRuntime()) {
       return {
@@ -266,15 +264,13 @@ export const nativeApi = {
     return invoke<MediaResult>("start_compress", {
       jobId: params.jobId,
       inputPath: params.inputPath,
-      crf: params.crf,
-      outputDir: params.outputDir ?? null,
+      preset: params.preset,
     });
   },
 
   async captureFrame(params: {
     inputPath: string;
     timestampSec: number;
-    outputDir?: string | null;
   }): Promise<MediaResult> {
     if (!isTauriRuntime()) {
       return {
@@ -288,7 +284,6 @@ export const nativeApi = {
     return invoke<MediaResult>("capture_frame", {
       inputPath: params.inputPath,
       timestampSec: params.timestampSec,
-      outputDir: params.outputDir ?? null,
     });
   },
 
@@ -317,16 +312,18 @@ export const nativeApi = {
     return invoke<void>("reveal_file", { path });
   },
 
-  async pickDirectory(title = "Choose output folder"): Promise<string | null> {
-    if (!isTauriRuntime()) return "/Users/roo/Downloads";
-    const selected = await open({ directory: true, multiple: false, title });
-    return typeof selected === "string" ? selected : null;
+  async pickPath(kind: "video" | "directory" | "ytdlp" | "ffmpeg"): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<string | null>("pick_path", { kind });
   },
 
-  async pickFile(title: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> {
-    if (!isTauriRuntime()) return "/opt/homebrew/bin/yt-dlp";
-    const selected = await open({ directory: false, multiple: false, title, filters });
-    return typeof selected === "string" ? selected : null;
+  async inspectVideo(path: string): Promise<MediaResult> {
+    if (!isTauriRuntime()) {
+      const item = mockHistory.find((h) => h.filePath === path);
+      if (!item) throw new Error("Video not found.");
+      return { ...item, frameRate: 30 };
+    }
+    return invoke<MediaResult>("inspect_video", { path });
   },
 
   toPlayableUrl(filePath: string): string {

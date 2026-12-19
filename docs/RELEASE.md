@@ -19,17 +19,23 @@ Add these secrets under **Settings → Secrets and variables → Actions** befor
 | `APPLE_PASSWORD` | App-specific password generated at [appleid.apple.com](https://appleid.apple.com) |
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
 
-> If `APPLE_CERTIFICATE` is not yet configured, the release workflow still builds unsigned preview bundles cleanly so you can test the pipeline right away.
+> If `APPLE_CERTIFICATE` is not yet configured, the release workflow still builds ad hoc signed preview bundles so you can test the pipeline right away.
 
 ## Triggering a Release
 
 1. Sync versions across `package.json`, `frontend/package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
 2. Tag and push:
    ```bash
-   git tag v1.0.1
-   git push origin v1.0.1
+   git tag v1.0.2
+   git push origin v1.0.2
    ```
 3. GitHub Actions builds all 3 targets (macOS Apple Silicon, Windows x64, Linux x64), signs/notarizes macOS (when secrets are set), collects only real installer bundles (no `linuxdeploy` build helpers), normalizes filenames so they match `SHA256SUMS.txt`, generates `SHA256SUMS.txt`, and publishes a GitHub Release.
+
+## Local Apple Silicon preview
+
+Run `npm ci`, `npm --prefix frontend ci`, and `npm run build:dmg`. The script uses the locked Rust dependencies and stages the app in a temporary folder outside the project. It creates the image with hdiutil, mounts it read-only, checks the resource seal and arm64 architecture, verifies the Applications link, ejects the volume, then prints the SHA-256 digest. No Finder automation is needed.
+
+The default ad hoc signature is intended for testing on the build Mac. For a distribution build, use a Developer ID identity in your local keychain and the script below. CI with a certificate uses Tauri’s native packaging so the temporary signing keychain remains available.
 
 ## Local macOS Signing & Notarization
 

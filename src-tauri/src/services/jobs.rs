@@ -1,9 +1,10 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,47 +20,69 @@ pub struct JobProgressEvent {
 
 #[derive(Clone, Default)]
 pub struct JobManager {
-    active: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    active: Arc<Mutex<HashMap<String, Option<oneshot::Sender<()>>>>>,
+}
+
+// Register before probing binaries, and remove on every return path.
+pub struct Job {
+    manager: JobManager,
+    id: String,
+    pub cancel: oneshot::Receiver<()>,
+}
+
+impl Job {
+    pub fn before_publish(&mut self) -> Result<(), String> {
+        self.cancel.close();
+        if self.cancel.try_recv().is_ok() {
+            Err("Export cancelled by user.".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.manager.active.lock().unwrap().remove(&self.id);
+    }
 }
 
 impl JobManager {
-    pub fn new() -> Self {
-        Self {
-            active: Arc::new(Mutex::new(HashMap::new())),
+    pub fn register(&self, id: &str) -> Result<Job, String> {
+        let mut active = self.active.lock().unwrap();
+        if active.contains_key(id) {
+            return Err("A job with this ID is already running.".into());
         }
+        let (tx, cancel) = oneshot::channel();
+        active.insert(id.into(), Some(tx));
+        Ok(Job {
+            manager: self.clone(),
+            id: id.into(),
+            cancel,
+        })
     }
 
-    pub async fn register(&self, job_id: String) -> oneshot::Receiver<()> {
-        let (tx, rx) = oneshot::channel();
-        let mut guard = self.active.lock().await;
-        guard.insert(job_id, tx);
-        rx
+    pub fn cancel(&self, id: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap()
+            .get_mut(id)
+            .and_then(Option::take)
+            .is_some_and(|tx| tx.send(()).is_ok())
     }
 
-    pub async fn finish(&self, job_id: &str) {
-        let mut guard = self.active.lock().await;
-        guard.remove(job_id);
+    pub fn is_idle(&self) -> bool {
+        self.active.lock().unwrap().is_empty()
     }
 
-    pub async fn cancel(&self, job_id: &str) -> bool {
-        let tx = {
-            let mut guard = self.active.lock().await;
-            guard.remove(job_id)
-        };
-        if let Some(sender) = tx {
-            let _ = sender.send(());
-            true
-        } else {
-            false
-        }
-    }
-
-    pub async fn cancel_all(&self) {
-        let senders: Vec<oneshot::Sender<()>> = {
-            let mut guard = self.active.lock().await;
-            guard.drain().map(|(_, tx)| tx).collect()
-        };
-        for tx in senders {
+    pub fn cancel_all(&self) {
+        for tx in self
+            .active
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter_map(Option::take)
+        {
             let _ = tx.send(());
         }
     }
@@ -83,5 +106,34 @@ impl ProgressThrottle {
             self.last_emit = Instant::now();
             let _ = app.emit("job-progress", event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cancellation_stops_at_the_commit_boundary() {
+        let manager = JobManager::default();
+        let mut job = manager.register("active").unwrap();
+        assert!(manager.cancel("active"));
+        assert!(job.before_publish().is_err());
+        let mut completed = manager.register("done").unwrap();
+        completed.before_publish().unwrap();
+        assert!(!manager.cancel("done"));
+    }
+
+    #[test]
+    fn early_cancel_and_duplicate_ids() {
+        let manager = JobManager::default();
+        let mut job = manager.register("id").unwrap();
+        assert!(manager.register("id").is_err());
+        assert!(manager.cancel("id"));
+        assert!(!manager.cancel("id"));
+        assert!(job.cancel.try_recv().is_ok());
+        drop(job);
+        let mut retry = manager.register("id").unwrap();
+        manager.cancel_all();
+        assert!(retry.cancel.try_recv().is_ok());
     }
 }

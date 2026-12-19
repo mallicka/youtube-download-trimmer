@@ -5,7 +5,7 @@
 #   export APPLE_ID="you@example.com"
 #   export APPLE_PASSWORD="xxxx-xxxx-xxxx-xxxx"   # App-specific password
 #   export APPLE_TEAM_ID="YOURTEAMID"
-#   ./scripts/sign-and-notarize-mac.sh [aarch64-apple-darwin|x86_64-apple-darwin]
+#   ./scripts/sign-and-notarize-mac.sh [aarch64-apple-darwin]
 
 set -euo pipefail
 
@@ -19,12 +19,15 @@ for var in APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
 done
 
 echo "==> Building signed & notarized Tauri bundle for $TARGET..."
-npm --prefix frontend run build
-npx tauri build --target "$TARGET"
+cd "$(dirname "$0")/.."
+[[ "$TARGET" = aarch64-apple-darwin ]] || exit 1
+npm run build:dmg
 
 BUNDLE_DIR="src-tauri/target/$TARGET/release/bundle"
-APP_PATH="$(find "$BUNDLE_DIR/macos" -maxdepth 1 -name '*.app' | head -n 1)"
-DMG_PATH="$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+APP_PATH="$BUNDLE_DIR/macos/YouTube Download Trimmer.app"
+VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+DMG_PATH="$BUNDLE_DIR/dmg/YouTube-Download-Trimmer_${VERSION}_aarch64.dmg"
+test -f "$DMG_PATH"
 
 echo "==> Verifying codesign on $APP_PATH..."
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"

@@ -1,4 +1,5 @@
-use crate::services::jobs::{JobManager, JobProgressEvent, ProgressThrottle};
+use crate::services::jobs::{Job, JobProgressEvent, ProgressThrottle};
+use crate::services::output::Output;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -31,21 +32,72 @@ pub struct MediaResult {
 }
 
 pub fn validate_youtube_url(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Please enter a YouTube URL.".to_string());
+    let invalid = "Enter a single YouTube video link (watch, Shorts, live, embed or youtu.be).";
+    let url = tauri::Url::parse(raw.trim()).map_err(|_| invalid)?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err(invalid.into());
     }
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err("URL must start with https:// or http://".to_string());
+    let path = url.path().trim_end_matches('/');
+    let id = match url.host_str().unwrap_or("") {
+        "youtu.be" | "www.youtu.be" => path.strip_prefix('/').map(str::to_owned),
+        "youtube.com"
+        | "www.youtube.com"
+        | "m.youtube.com"
+        | "music.youtube.com"
+        | "www.youtube-nocookie.com"
+        | "youtube-nocookie.com" => {
+            if path == "/watch" {
+                url.query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .map(|(_, v)| v.into_owned())
+            } else {
+                ["/shorts/", "/embed/", "/live/", "/v/"]
+                    .iter()
+                    .find_map(|prefix| path.strip_prefix(prefix))
+                    .map(str::to_owned)
+            }
+        }
+        _ => None,
     }
-    let lower = trimmed.to_lowercase();
-    let allowed = lower.contains("youtube.com/")
-        || lower.contains("youtu.be/")
-        || lower.contains("youtube-nocookie.com/");
-    if !allowed {
-        return Err("Please enter a valid YouTube link (youtube.com or youtu.be).".to_string());
+    .ok_or(invalid)?;
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err(invalid.into());
     }
-    Ok(trimmed.to_string())
+    Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+
+fn ytdlp(path: &str) -> Command {
+    let mut cmd = Command::new(path);
+    cmd.kill_on_drop(true).stdin(Stdio::null()).args([
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-playlist",
+    ]);
+    // Finder does not normally inherit the user's shell PATH. yt-dlp needs
+    // the Homebrew JS runtime even when yt-dlp itself was found by full path.
+    #[cfg(target_os = "macos")]
+    {
+        let mut paths = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ];
+        paths.extend(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .filter(|p| p.is_absolute()),
+        );
+        if let Ok(path) = std::env::join_paths(paths) {
+            cmd.env("PATH", path);
+        }
+    }
+    cmd
 }
 
 pub fn format_filename_time(seconds: f64) -> String {
@@ -53,7 +105,12 @@ pub fn format_filename_time(seconds: f64) -> String {
     let secs = total_ms / 1000;
     let mins = secs / 60;
     let rem_secs = secs % 60;
-    format!("{mins:02}m{rem_secs:02}s")
+    let ms = total_ms % 1000;
+    if ms == 0 {
+        format!("{mins:02}m{rem_secs:02}s")
+    } else {
+        format!("{mins:02}m{rem_secs:02}s{ms:03}")
+    }
 }
 
 pub fn sanitize_stem(name: &str) -> String {
@@ -114,10 +171,9 @@ pub fn parse_ffmpeg_out_time_us(line: &str) -> Option<f64> {
 
 pub async fn fetch_video_info(ytdlp_path: &str, url: &str) -> Result<VideoMetadata, String> {
     let valid_url = validate_youtube_url(url)?;
-    let fut = Command::new(ytdlp_path)
+    let fut = ytdlp(ytdlp_path)
         .args([
             "--dump-json",
-            "--no-playlist",
             "--no-warnings",
             "--skip-download",
             &valid_url,
@@ -141,18 +197,21 @@ pub async fn fetch_video_info(ytdlp_path: &str, url: &str) -> Result<VideoMetada
     let json: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Failed to parse yt-dlp metadata: {e}"))?;
 
-    let mut heights: Vec<u32> = json
+    let heights: Vec<u32> = json
         .get("formats")
         .and_then(|f| f.as_array())
         .map(|arr| {
             let mut hs: Vec<u32> = arr
                 .iter()
                 .filter_map(|item| {
+                    if item.get("vcodec").and_then(Value::as_str) == Some("none") {
+                        return None;
+                    }
                     item.get("height")
                         .and_then(|h| h.as_u64())
                         .map(|h| h as u32)
                 })
-                .filter(|&h| h >= 360)
+                .filter(|&h| h > 0)
                 .collect();
             hs.sort_unstable();
             hs.dedup();
@@ -160,10 +219,6 @@ pub async fn fetch_video_info(ytdlp_path: &str, url: &str) -> Result<VideoMetada
             hs
         })
         .unwrap_or_default();
-
-    if heights.is_empty() {
-        heights = vec![1080, 720];
-    }
 
     Ok(VideoMetadata {
         id: json
@@ -196,6 +251,9 @@ pub async fn fetch_video_info(ytdlp_path: &str, url: &str) -> Result<VideoMetada
     })
 }
 
+// Do not let a playlist or concat script disguised as video open other files.
+const LOCAL_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3";
+
 pub async fn probe_media_stats(
     ffprobe_path: Option<&str>,
     file_path: &Path,
@@ -203,22 +261,30 @@ pub async fn probe_media_stats(
     let Some(probe) = ffprobe_path else {
         return (None, None);
     };
-    let output = Command::new(probe)
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=r_frame_rate:format=duration",
-            "-of",
-            "json",
-        ])
-        .arg(file_path)
-        .output()
-        .await;
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        Command::new(probe)
+            .kill_on_drop(true)
+            .args([
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                LOCAL_FORMATS,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=r_frame_rate,duration:format=duration",
+                "-of",
+                "json",
+            ])
+            .arg(file_path)
+            .output(),
+    )
+    .await;
 
-    let Ok(out) = output else {
+    let Ok(Ok(out)) = output else {
         return (None, None);
     };
     if !out.status.success() {
@@ -229,16 +295,18 @@ pub async fn probe_media_stats(
         return (None, None);
     };
 
-    let duration = json
-        .get("format")
-        .and_then(|f| f.get("duration"))
-        .and_then(|d| d.as_str())
-        .and_then(|s| s.parse::<f64>().ok());
-
-    let fps = json
+    let video = json
         .get("streams")
         .and_then(|s| s.as_array())
-        .and_then(|arr| arr.first())
+        .and_then(|a| a.first());
+    let duration = video
+        .and_then(|stream| stream.get("duration"))
+        .and_then(|d| d.as_str())
+        .or_else(|| json.get("format")?.get("duration")?.as_str())
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0);
+
+    let fps = video
         .and_then(|st| st.get("r_frame_rate"))
         .and_then(|r| r.as_str())
         .and_then(|frac| {
@@ -255,9 +323,33 @@ pub async fn probe_media_stats(
     (duration, fps)
 }
 
+fn spawn_job(cmd: &mut Command, job: &mut Job) -> Result<tokio::process::Child, String> {
+    if job.cancel.try_recv().is_ok() {
+        return Err("Job cancelled by user.".into());
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+    cmd.kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Could not start media tool: {e}"))
+}
+
+async fn stop_job(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // SAFETY: the unreaped child leads the dedicated group created by
+        // spawn_job. Stop its helpers (notably ffmpeg during a merge) too.
+        unsafe {
+            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill().await;
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn download_video(
     app: &AppHandle,
-    jobs: &JobManager,
+    job: &mut Job,
     job_id: &str,
     ytdlp_path: &str,
     ffmpeg_path: &str,
@@ -268,21 +360,18 @@ pub async fn download_video(
     title_hint: Option<&str>,
 ) -> Result<MediaResult, String> {
     let valid_url = validate_youtube_url(url)?;
-    tokio::fs::create_dir_all(output_dir)
-        .await
-        .map_err(|e| format!("Could not create output folder: {e}"))?;
+    let output = Output::new(output_dir)?;
 
     let ffmpeg_dir = Path::new(ffmpeg_path)
         .parent()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    let output_template = output_dir.join("%(title).80s [%(id)s].%(ext)s");
-    let mut cmd = Command::new(ytdlp_path);
+    let output_template = "%(title).150B [%(id)s].%(ext)s";
+    let mut cmd = ytdlp(ytdlp_path);
     cmd.args([
         "--newline",
         "--progress",
-        "--no-playlist",
         "--no-warnings",
         "--print",
         "after_move:FINAL_PATH:%(filepath)s",
@@ -293,26 +382,20 @@ pub async fn download_video(
     }
 
     match quality {
-        "best" => {
+        "best" | "1080p" | "720p" => {
+            let limit = match quality {
+                "720p" => "[height<=720]",
+                "1080p" => "[height<=1080]",
+                _ => "",
+            };
+            // Within the selected resolution prefer H.264 for WebKit playback.
+            let formats =
+                format!("bestvideo{limit}[ext=mp4]+bestaudio[ext=m4a]/best{limit}[ext=mp4]");
             cmd.args([
+                "-S",
+                "res,vcodec:h264",
                 "-f",
-                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "--merge-output-format",
-                "mp4",
-            ]);
-        }
-        "1080p" => {
-            cmd.args([
-                "-f",
-                "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best",
-                "--merge-output-format",
-                "mp4",
-            ]);
-        }
-        "720p" => {
-            cmd.args([
-                "-f",
-                "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best",
+                &formats,
                 "--merge-output-format",
                 "mp4",
             ]);
@@ -329,25 +412,18 @@ pub async fn download_video(
         "audio_mp3" => {
             cmd.args(["-f", "bestaudio", "-x", "--audio-format", "mp3"]);
         }
-        _ => {
-            cmd.args([
-                "-f",
-                "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "--merge-output-format",
-                "mp4",
-            ]);
-        }
+        _ => return Err("Unknown download quality.".into()),
     }
 
-    cmd.arg("-o")
+    cmd.arg("-P")
+        .arg(output.dir())
+        .arg("-o")
         .arg(output_template)
         .arg(&valid_url)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start yt-dlp: {e}"))?;
+    let mut child = spawn_job(&mut cmd, job)?;
 
     let stdout = child
         .stdout
@@ -358,7 +434,6 @@ pub async fn download_video(
         .take()
         .ok_or("Failed to capture yt-dlp stderr")?;
 
-    let mut cancel_rx = jobs.register(job_id.to_string()).await;
     let mut throttle = ProgressThrottle::new(120);
 
     throttle.emit_if_ready(
@@ -385,10 +460,7 @@ pub async fn download_video(
                 }
             }
         }
-        last_lines.join(
-            "
-",
-        )
+        last_lines.join("\n")
     });
 
     let mut lines = BufReader::new(stdout).lines();
@@ -397,9 +469,9 @@ pub async fn download_video(
 
     loop {
         tokio::select! {
-            _ = &mut cancel_rx => {
+            _ = &mut job.cancel => {
                 cancelled = true;
-                let _ = child.kill().await;
+                stop_job(&mut child).await;
                 break;
             }
             next = lines.next_line() => {
@@ -447,7 +519,6 @@ pub async fn download_video(
 
     let status = child.wait().await.map_err(|e| format!("Wait error: {e}"))?;
     let err_tail = stderr_task.await.unwrap_or_default();
-    jobs.finish(job_id).await;
 
     if cancelled {
         throttle.emit_if_ready(
@@ -490,6 +561,8 @@ pub async fn download_video(
         "Download completed but yt-dlp did not report the final file path.".to_string()
     })?;
 
+    job.before_publish()?;
+    let resolved = output.publish(&resolved)?;
     let meta = tokio::fs::metadata(&resolved)
         .await
         .map_err(|e| format!("Could not read downloaded file metadata: {e}"))?;
@@ -526,9 +599,10 @@ pub async fn download_video(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn trim_video(
     app: &AppHandle,
-    jobs: &JobManager,
+    job: &mut Job,
     job_id: &str,
     ffmpeg_path: &str,
     ffprobe_path: Option<&str>,
@@ -541,22 +615,27 @@ pub async fn trim_video(
     if !input_path.is_file() {
         return Err("Source video file does not exist.".to_string());
     }
-    if start_sec < 0.0 || end_sec <= start_sec {
+    if !matches!(mode, "fast" | "accurate") {
+        return Err("Unknown trim mode".into());
+    }
+    if !start_sec.is_finite() || !end_sec.is_finite() || start_sec < 0.0 || end_sec <= start_sec {
         return Err("End time must be greater than start time.".to_string());
     }
 
-    tokio::fs::create_dir_all(output_dir)
-        .await
-        .map_err(|e| format!("Could not create output folder: {e}"))?;
+    let output = Output::new(output_dir)?;
 
     let stem = input_path
         .file_stem()
         .map(|s| sanitize_stem(&s.to_string_lossy()))
         .unwrap_or_else(|| "video".to_string());
-    let ext = input_path
-        .extension()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "mp4".to_string());
+    let ext = if mode == "accurate" {
+        "mp4".to_string()
+    } else {
+        input_path
+            .extension()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "mp4".to_string())
+    };
 
     let out_name = format!(
         "{stem}-trim-{}-{}.{}",
@@ -564,12 +643,19 @@ pub async fn trim_video(
         format_filename_time(end_sec),
         ext
     );
-    let output_path = output_dir.join(out_name);
+    let output_path = output.dir().join(out_name);
     let clip_duration = (end_sec - start_sec).max(0.01);
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args([
-        "-y",
+        "-n",
+        "-nostdin",
+        "-abort_on",
+        "empty_output",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        LOCAL_FORMATS,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -584,6 +670,10 @@ pub async fn trim_video(
 
     if mode == "accurate" {
         cmd.args([
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
             "-c:v",
             "libx264",
             "-crf",
@@ -607,35 +697,35 @@ pub async fn trim_video(
 
     run_ffmpeg_job(
         app,
-        jobs,
+        job,
         job_id,
         "trim",
         cmd,
         clip_duration,
         &output_path,
+        &output,
         ffprobe_path,
         format!("{stem} (trimmed)"),
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn compress_video(
     app: &AppHandle,
-    jobs: &JobManager,
+    job: &mut Job,
     job_id: &str,
     ffmpeg_path: &str,
     ffprobe_path: Option<&str>,
     input_path: &Path,
-    crf: u8,
+    preset: crate::services::preset::Preset,
     output_dir: &Path,
 ) -> Result<MediaResult, String> {
     if !input_path.is_file() {
         return Err("Source video file does not exist.".to_string());
     }
-    let clamped_crf = crf.clamp(18, 36);
-    tokio::fs::create_dir_all(output_dir)
-        .await
-        .map_err(|e| format!("Could not create output folder: {e}"))?;
+
+    let output = Output::new(output_dir)?;
 
     let (orig_dur, _) = probe_media_stats(ffprobe_path, input_path).await;
     let total_dur = orig_dur.unwrap_or(60.0).max(0.1);
@@ -644,11 +734,18 @@ pub async fn compress_video(
         .file_stem()
         .map(|s| sanitize_stem(&s.to_string_lossy()))
         .unwrap_or_else(|| "video".to_string());
-    let output_path = output_dir.join(format!("{stem}-compressed-crf{clamped_crf}.mp4"));
+    let output_path = output.dir().join(preset.filename(input_path));
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args([
-        "-y",
+        "-n",
+        "-nostdin",
+        "-abort_on",
+        "empty_output",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        LOCAL_FORMATS,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -657,32 +754,22 @@ pub async fn compress_video(
         "-i",
     ])
     .arg(input_path)
-    .args([
-        "-vcodec",
-        "libx264",
-        "-crf",
-        &clamped_crf.to_string(),
-        "-preset",
-        "medium",
-        "-acodec",
-        "copy",
-        "-movflags",
-        "+faststart",
-    ])
+    .args(preset.encoder_args())
     .arg(&output_path)
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
     run_ffmpeg_job(
         app,
-        jobs,
+        job,
         job_id,
         "compress",
         cmd,
         total_dur,
         &output_path,
+        &output,
         ffprobe_path,
-        format!("{stem} (compressed)"),
+        format!("{stem} (FFmpeg)"),
     )
     .await
 }
@@ -696,22 +783,28 @@ pub async fn export_frame(
     if !input_path.is_file() {
         return Err("Source video file does not exist.".to_string());
     }
-    tokio::fs::create_dir_all(output_dir)
-        .await
-        .map_err(|e| format!("Could not create output folder: {e}"))?;
+    let output = Output::new(output_dir)?;
 
     let stem = input_path
         .file_stem()
         .map(|s| sanitize_stem(&s.to_string_lossy()))
         .unwrap_or_else(|| "video".to_string());
-    let output_path = output_dir.join(format!(
+    let output_path = output.dir().join(format!(
         "{stem}-frame-{}.png",
         format_filename_time(timestamp_sec)
     ));
 
-    let output = Command::new(ffmpeg_path)
+    let frame = Command::new(ffmpeg_path)
+        .kill_on_drop(true)
         .args([
-            "-y",
+            "-n",
+            "-nostdin",
+            "-abort_on",
+            "empty_output",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            LOCAL_FORMATS,
             "-hide_banner",
             "-loglevel",
             "error",
@@ -726,8 +819,8 @@ pub async fn export_frame(
         .await
         .map_err(|e| format!("Failed to start ffmpeg: {e}"))?;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !frame.status.success() {
+        let err = String::from_utf8_lossy(&frame.stderr).trim().to_string();
         return Err(if err.is_empty() {
             "Failed to capture frame.".to_string()
         } else {
@@ -735,6 +828,7 @@ pub async fn export_frame(
         });
     }
 
+    let output_path = output.publish(&output_path)?;
     let meta = tokio::fs::metadata(&output_path)
         .await
         .map_err(|e| format!("Could not inspect frame PNG: {e}"))?;
@@ -751,18 +845,17 @@ pub async fn export_frame(
 #[allow(clippy::too_many_arguments)]
 async fn run_ffmpeg_job(
     app: &AppHandle,
-    jobs: &JobManager,
+    job: &mut Job,
     job_id: &str,
     kind: &str,
     mut cmd: Command,
     expected_duration: f64,
     output_path: &Path,
+    output: &Output,
     ffprobe_path: Option<&str>,
     title: String,
 ) -> Result<MediaResult, String> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start ffmpeg: {e}"))?;
+    let mut child = spawn_job(&mut cmd, job)?;
 
     let stdout = child
         .stdout
@@ -773,7 +866,6 @@ async fn run_ffmpeg_job(
         .take()
         .ok_or("Failed to capture ffmpeg stderr")?;
 
-    let mut cancel_rx = jobs.register(job_id.to_string()).await;
     let mut throttle = ProgressThrottle::new(120);
 
     throttle.emit_if_ready(
@@ -800,10 +892,7 @@ async fn run_ffmpeg_job(
                 }
             }
         }
-        buf.join(
-            "
-",
-        )
+        buf.join("\n")
     });
 
     let mut lines = BufReader::new(stdout).lines();
@@ -811,9 +900,9 @@ async fn run_ffmpeg_job(
 
     loop {
         tokio::select! {
-            _ = &mut cancel_rx => {
+            _ = &mut job.cancel => {
                 cancelled = true;
-                let _ = child.kill().await;
+                stop_job(&mut child).await;
                 break;
             }
             next = lines.next_line() => {
@@ -844,10 +933,8 @@ async fn run_ffmpeg_job(
 
     let status = child.wait().await.map_err(|e| format!("Wait error: {e}"))?;
     let err_tail = stderr_task.await.unwrap_or_default();
-    jobs.finish(job_id).await;
 
     if cancelled {
-        let _ = tokio::fs::remove_file(output_path).await;
         throttle.emit_if_ready(
             app,
             JobProgressEvent {
@@ -884,10 +971,12 @@ async fn run_ffmpeg_job(
         return Err(msg);
     }
 
-    let meta = tokio::fs::metadata(output_path)
+    job.before_publish()?;
+    let output_path = output.publish(output_path)?;
+    let meta = tokio::fs::metadata(&output_path)
         .await
         .map_err(|e| format!("Could not read output file metadata: {e}"))?;
-    let (duration_sec, frame_rate) = probe_media_stats(ffprobe_path, output_path).await;
+    let (duration_sec, frame_rate) = probe_media_stats(ffprobe_path, &output_path).await;
 
     throttle.emit_if_ready(
         app,
@@ -919,9 +1008,22 @@ mod tests {
     fn validates_youtube_urls() {
         assert!(validate_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").is_ok());
         assert!(validate_youtube_url("https://youtu.be/dQw4w9WgXcQ").is_ok());
-        assert!(validate_youtube_url("https://youtube.com/shorts/abc123").is_ok());
+        assert!(validate_youtube_url("https://youtube.com/shorts/dQw4w9WgXcQ").is_ok());
         assert!(validate_youtube_url("https://example.com/video").is_err());
         assert!(validate_youtube_url("").is_err());
+        for bad in [
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+            "https://example.org/youtu.be/dQw4w9WgXcQ",
+            "https://youtube.com/playlist?list=123",
+            "https://user@youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/abc",
+        ] {
+            assert!(validate_youtube_url(bad).is_err());
+        }
+        assert_eq!(
+            validate_youtube_url("https://youtu.be/dQw4w9WgXcQ?si=tracker").unwrap(),
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        );
     }
 
     #[test]
@@ -942,6 +1044,6 @@ mod tests {
     #[test]
     fn formats_filename_timestamps() {
         assert_eq!(format_filename_time(0.0), "00m00s");
-        assert_eq!(format_filename_time(125.4), "02m05s");
+        assert_eq!(format_filename_time(125.4), "02m05s400");
     }
 }

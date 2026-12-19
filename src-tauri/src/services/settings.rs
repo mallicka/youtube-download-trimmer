@@ -56,12 +56,24 @@ pub struct HistoryItem {
 
 pub struct SettingsStore {
     config_dir: PathBuf,
+    history_lock: std::sync::Mutex<()>,
 }
 
 impl SettingsStore {
     pub fn new(config_dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&config_dir);
-        Self { config_dir }
+        Self {
+            config_dir,
+            history_lock: Default::default(),
+        }
+    }
+
+    fn write_atomic(&self, path: PathBuf, raw: String) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut temp = tempfile::NamedTempFile::new_in(&self.config_dir)?;
+        temp.write_all(raw.as_bytes())?;
+        temp.persist(path)?;
+        Ok(())
     }
 
     fn settings_file(&self) -> PathBuf {
@@ -87,7 +99,8 @@ impl SettingsStore {
             .map_err(|e| format!("Failed to create config directory: {e}"))?;
         let raw = serde_json::to_string_pretty(settings)
             .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-        fs::write(self.settings_file(), raw).map_err(|e| format!("Failed to write settings: {e}"))
+        self.write_atomic(self.settings_file(), raw)
+            .map_err(|e| format!("Failed to write settings: {e}"))
     }
 
     pub fn load_history(&self) -> Vec<HistoryItem> {
@@ -101,6 +114,10 @@ impl SettingsStore {
     }
 
     pub fn append_history(&self, item: HistoryItem) -> Result<Vec<HistoryItem>, String> {
+        let _guard = self
+            .history_lock
+            .lock()
+            .map_err(|_| "History unavailable")?;
         let mut items = self.load_history();
         items.retain(|existing| existing.file_path != item.file_path);
         items.insert(0, item);
@@ -110,6 +127,10 @@ impl SettingsStore {
     }
 
     pub fn remove_history(&self, id: &str) -> Result<Vec<HistoryItem>, String> {
+        let _guard = self
+            .history_lock
+            .lock()
+            .map_err(|_| "History unavailable")?;
         let mut items = self.load_history();
         items.retain(|item| item.id != id);
         self.save_history(&items)?;
@@ -117,6 +138,10 @@ impl SettingsStore {
     }
 
     pub fn clear_history(&self) -> Result<(), String> {
+        let _guard = self
+            .history_lock
+            .lock()
+            .map_err(|_| "History unavailable")?;
         self.save_history(&[])
     }
 
@@ -125,15 +150,14 @@ impl SettingsStore {
             .map_err(|e| format!("Failed to create config directory: {e}"))?;
         let raw = serde_json::to_string_pretty(items)
             .map_err(|e| format!("Failed to serialize history: {e}"))?;
-        fs::write(self.history_file(), raw).map_err(|e| format!("Failed to write history: {e}"))
+        self.write_atomic(self.history_file(), raw)
+            .map_err(|e| format!("Failed to write history: {e}"))
     }
+}
 
-    pub fn effective_output_dir(&self, override_dir: Option<&str>) -> PathBuf {
-        if let Some(dir) = override_dir.filter(|s| !s.trim().is_empty()) {
-            return PathBuf::from(dir);
-        }
-        let settings = self.load_settings();
-        if let Some(dir) = settings.output_dir.filter(|s| !s.trim().is_empty()) {
+impl AppSettings {
+    pub fn effective_output_dir(&self) -> PathBuf {
+        if let Some(dir) = self.output_dir.as_deref().filter(|s| !s.trim().is_empty()) {
             return PathBuf::from(dir);
         }
         dirs::download_dir()
@@ -150,9 +174,11 @@ mod tests {
     fn settings_roundtrip() {
         let tmp = std::env::temp_dir().join(format!("ydt-test-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(tmp.clone());
-        let mut settings = AppSettings::default();
-        settings.ytdlp_path = Some("/opt/homebrew/bin/yt-dlp".to_string());
-        settings.ffmpeg_path = Some("/opt/homebrew/bin/ffmpeg".to_string());
+        let settings = AppSettings {
+            ytdlp_path: Some("/opt/homebrew/bin/yt-dlp".to_string()),
+            ffmpeg_path: Some("/opt/homebrew/bin/ffmpeg".to_string()),
+            ..Default::default()
+        };
         store.save_settings(&settings).unwrap();
         let loaded = store.load_settings();
         assert_eq!(loaded, settings);

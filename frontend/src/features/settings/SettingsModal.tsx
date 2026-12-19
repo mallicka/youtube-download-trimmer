@@ -77,17 +77,17 @@ export function SettingsModal({
       const status = await nativeApi.saveSettings(next);
       setLocalStatus(status);
       onSaved(next, status);
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   async function browseBinary(which: "ytdlp" | "ffmpeg") {
-    const picked = await nativeApi.pickFile(
-      which === "ytdlp" ? "Select yt-dlp executable" : "Select ffmpeg executable"
-    );
+    const picked = await nativeApi.pickPath(which);
     if (!picked) return;
     if (which === "ytdlp") {
       setYtdlpPath(picked);
@@ -99,7 +99,7 @@ export function SettingsModal({
   }
 
   async function browseOutputDir() {
-    const picked = await nativeApi.pickDirectory("Choose default export folder");
+    const picked = await nativeApi.pickPath("directory");
     if (!picked) return;
     setOutputDir(picked);
     await applyAndDetect({ outputDir: picked });
@@ -310,8 +310,7 @@ export function SettingsModal({
               type="button"
               disabled={busy}
               onClick={async () => {
-                await applyAndDetect();
-                onClose();
+                if (await applyAndDetect()) onClose();
               }}
               className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
             >

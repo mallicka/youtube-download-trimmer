@@ -80,7 +80,7 @@ jobs:
             echo "Apple Developer ID signing certificate detected."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::APPLE_CERTIFICATE secret not set — building unsigned macOS preview bundle."
+            echo "::notice::APPLE_CERTIFICATE secret not set — building ad hoc signed macOS preview bundle."
           fi
           if [ "$HAS_NOTARY" = "true" ]; then
             echo "notarize=true" >> "$GITHUB_OUTPUT"
@@ -97,7 +97,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx tauri build --target ${{ matrix.target }}
+        run: npx tauri build --ci --target ${{ matrix.target }} --bundles app,dmg -- --locked
 
       - name: Verify macOS signature & notarization
         if: runner.os == 'macOS' && steps.mac_sign.outputs.signed == 'true'
@@ -109,8 +109,12 @@ jobs:
             spctl --assess --type execute --verbose=2 "$APP_PATH"
           fi
 
-      - name: Build Tauri bundle (unsigned / cross-platform)
-        if: runner.os != 'macOS' || steps.mac_sign.outputs.signed != 'true'
+      - name: Build Tauri bundle (macOS local preview)
+        if: runner.os == 'macOS' && steps.mac_sign.outputs.signed != 'true'
+        run: npm run build:dmg
+
+      - name: Build Windows and Linux bundles
+        if: runner.os != 'macOS'
         run: npx tauri build --target ${{ matrix.target }}
 
       - name: Verify macOS binary is Apple Silicon (arm64)
@@ -128,8 +132,19 @@ jobs:
           OUT="release-artifacts/${{ matrix.artifact }}"
           mkdir -p "$OUT"
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+            name="YouTube-Download-Trimmer_${version}_aarch64.dmg"
+            if [ "${{ steps.mac_sign.outputs.signed }}" = "true" ]; then
+              cp "$BUNDLE_DIR/dmg/YouTube Download Trimmer_${version}_aarch64.dmg" "$OUT/$name"
+            else
+              cp "$BUNDLE_DIR/dmg/$name" "$OUT/$name"
+            fi
+            hdiutil verify "$OUT/$name"
+            exit 0
+          fi
           # Only real installer bundles — never linuxdeploy*.AppImage build helpers.
-          for kind in dmg msi nsis appimage deb; do
+          for kind in msi nsis appimage deb; do
             DIR="$BUNDLE_DIR/$kind"
             [ -d "$DIR" ] || continue
             find "$DIR" -maxdepth 1 -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" \) ! -name "linuxdeploy*" -print0 |

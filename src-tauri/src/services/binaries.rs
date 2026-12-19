@@ -25,8 +25,19 @@ pub struct ToolchainStatus {
     pub ready: bool,
 }
 
+impl BinaryStatus {
+    pub fn usable_path(&self) -> Option<&str> {
+        self.path.as_deref().filter(|_| self.found)
+    }
+}
+
 async fn probe_version(path: &Path, arg: &str) -> Result<String, String> {
-    let fut = Command::new(path).arg(arg).output();
+    let mut cmd = Command::new(path);
+    cmd.kill_on_drop(true);
+    if arg == "--version" {
+        cmd.args(["--ignore-config", "--no-plugin-dirs"]);
+    }
+    let fut = cmd.arg(arg).output();
     let output = tokio::time::timeout(Duration::from_secs(5), fut)
         .await
         .map_err(|_| "Timed out while checking binary version".to_string())?
@@ -48,7 +59,19 @@ async fn probe_version(path: &Path, arg: &str) -> Result<String, String> {
 }
 
 fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 pub async fn detect_single_binary(
@@ -66,7 +89,7 @@ pub async fn detect_single_binary(
                 path: Some(custom.to_string()),
                 version: None,
                 source: "custom".to_string(),
-                error: Some(format!("Configured file not found at {custom}")),
+                error: Some(format!("Executable not found at {custom}")),
             };
         }
         return match probe_version(&candidate, version_arg).await {
@@ -136,11 +159,10 @@ pub async fn detect_single_binary(
     }
 }
 
-pub async fn detect_toolchain(settings: &AppSettings) -> ToolchainStatus {
-    let ytdlp = detect_single_binary("yt-dlp", "--version", settings.ytdlp_path.as_deref()).await;
+pub async fn detect_ffmpeg(settings: &AppSettings) -> (BinaryStatus, BinaryStatus) {
     let ffmpeg = detect_single_binary("ffmpeg", "-version", settings.ffmpeg_path.as_deref()).await;
 
-    let sibling_ffprobe = ffmpeg.path.as_deref().and_then(|p| {
+    let sibling_ffprobe = ffmpeg.usable_path().and_then(|p| {
         let parent = Path::new(p).parent()?;
         let probe = parent.join(binary_filename("ffprobe"));
         if probe.is_file() {
@@ -151,6 +173,14 @@ pub async fn detect_toolchain(settings: &AppSettings) -> ToolchainStatus {
     });
 
     let ffprobe = detect_single_binary("ffprobe", "-version", sibling_ffprobe.as_deref()).await;
+    (ffmpeg, ffprobe)
+}
+
+pub async fn detect_toolchain(settings: &AppSettings) -> ToolchainStatus {
+    let (ytdlp, (ffmpeg, ffprobe)) = tokio::join!(
+        detect_single_binary("yt-dlp", "--version", settings.ytdlp_path.as_deref()),
+        detect_ffmpeg(settings)
+    );
     let ready = ytdlp.found && ffmpeg.found;
 
     ToolchainStatus {
@@ -172,5 +202,6 @@ mod tests {
         assert!(!status.found);
         assert_eq!(status.source, "custom");
         assert!(status.error.is_some());
+        assert_eq!(status.usable_path(), None);
     }
 }

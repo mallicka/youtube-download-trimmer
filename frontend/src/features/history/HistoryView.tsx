@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { FolderOpen, Scissors, Trash2, Film, Camera, Minimize2, Download } from "lucide-react";
-import { nativeApi, type HistoryItem } from "../../native/tauriClient";
+import { isVideoFile, nativeApi, type HistoryItem } from "../../native/tauriClient";
 import { formatBytes, formatRelativeDate, formatTimecode } from "../../utils/format";
 
 interface HistoryViewProps {
@@ -28,6 +29,7 @@ export function HistoryView({
   onRemoveItem,
   onClearAll,
 }: HistoryViewProps) {
+  const [error, setError] = useState<string | null>(null);
   if (items.length === 0) {
     return (
       <div className="mx-auto max-w-2xl rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/50 p-12 text-center space-y-2">
@@ -63,11 +65,12 @@ export function HistoryView({
         </button>
       </div>
 
+      {error && <p role="alert" className="text-sm text-rose-500">{error}</p>}
       <ul className="space-y-2.5">
         {items.map((item) => {
           const meta = kindMeta(item.kind);
           const Icon = meta.icon;
-          const isVideo = item.kind !== "frame";
+          const isVideo = isVideoFile(item.filePath);
           return (
             <li
               key={item.id}
@@ -110,7 +113,10 @@ export function HistoryView({
                 )}
                 <button
                   type="button"
-                  onClick={() => void nativeApi.revealFile(item.filePath)}
+                  onClick={() => {
+                    setError(null);
+                    void nativeApi.revealFile(item.filePath).catch((err) => setError(String(err)));
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />

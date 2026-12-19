@@ -12,20 +12,19 @@ use tauri::{Manager, RunEvent};
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let config_dir = app
-                .path()
-                .app_config_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("youtube-download-trimmer"));
+            let config_dir = app.path().app_config_dir()?;
             let state = AppState {
                 settings: Arc::new(SettingsStore::new(config_dir)),
-                jobs: JobManager::new(),
+                jobs: JobManager::default(),
+                conversions: Default::default(),
             };
             app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::pick_path,
+            commands::inspect_video,
             commands::get_platform_info,
             commands::get_settings,
             commands::save_settings,
@@ -34,6 +33,11 @@ pub fn run() {
             commands::start_download,
             commands::start_trim,
             commands::start_compress,
+            commands::conversion::begin_conversion,
+            commands::conversion::read_conversion,
+            commands::conversion::write_conversion,
+            commands::conversion::discard_conversion,
+            commands::conversion::finish_conversion,
             commands::capture_frame,
             commands::cancel_job,
             commands::get_history,
@@ -45,12 +49,19 @@ pub fn run() {
         .expect("error while building YouTube Download Trimmer");
 
     app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                let jobs = state.jobs.clone();
-                tauri::async_runtime::spawn(async move {
-                    jobs.cancel_all().await;
-                });
+        // macOS Cmd-Q goes directly to Exit, skipping ExitRequested. Drop
+        // the in-flight stream synchronously before AppKit ends the process.
+        if matches!(event, RunEvent::Exit) {
+            let state = app_handle.state::<AppState>();
+            state.conversions.clear();
+            state.jobs.cancel_all();
+            // Give worker threads a bounded opportunity to reap subprocesses
+            // and discard their staging folders during shutdown.
+            for _ in 0..100 {
+                if state.jobs.is_idle() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
     });

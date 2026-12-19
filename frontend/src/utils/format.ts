@@ -1,31 +1,21 @@
 export function formatTimecode(seconds: number, includeMs = true): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return includeMs ? "00:00.0" : "00:00";
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  const tenths = Math.floor((seconds - Math.floor(seconds)) * 10);
-
+  const ms = Number.isFinite(seconds) ? Math.round(Math.max(0, seconds) * 1000) : 0;
+  const hrs = Math.floor(ms / 3600000);
+  const mins = Math.floor(ms / 60000) % 60;
+  const secs = Math.floor(ms / 1000) % 60;
   const mm = String(mins).padStart(2, "0");
   const ss = String(secs).padStart(2, "0");
   const base = hrs > 0 ? `${String(hrs).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
-  return includeMs ? `${base}.${tenths}` : base;
+  return includeMs ? `${base}.${String(ms % 1000).padStart(3, "0")}` : base;
 }
 
 export function parseTimecode(input: string): number | null {
   const clean = input.trim();
-  if (!clean) return null;
-  if (/^\d+(\.\d+)?$/.test(clean)) {
-    return Number(clean);
-  }
-  const parts = clean.split(":").map((p) => Number(p));
-  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
-  if (parts.length === 2) {
-    return parts[0] * 60 + parts[1];
-  }
-  if (parts.length === 3) {
-    return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  }
-  return null;
+  if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(clean)) return null;
+  const parts = clean.split(":").map(Number);
+  if (parts.slice(1).some((n) => n >= 60)) return null;
+  const total = parts.reduce((sum, n) => sum * 60 + n, 0);
+  return Number.isFinite(total) ? total : null;
 }
 
 export function formatBytes(bytes: number): string {
